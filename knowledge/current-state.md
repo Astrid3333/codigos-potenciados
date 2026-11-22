@@ -1,15 +1,70 @@
 # Current State
 
-- Goal: **ciclo 22** — ítem 1 del revisor: implementar el msws64 **real** de
+- Goal: **ciclo 23** — corregir `revivir.c` según las revisiones externas
+  (`pasted-5.txt` / `pasted-6.txt`, "PERO CORRIGE"): que las afirmaciones del
+  archivo coincidan con el código (acumuladores de 16 bits, lista de
+  operadores, atribución de Aryabhata), que el módulo **exista como API** fuera
+  de `-DTEST`, y eliminar el UB del desplazamiento en `heron_sqrt_q16`.
+  Con el ciclo 22 ya cerrado y pusheado (`3215647`).
+- Stage: **ciclo 23: código corregido y verificado; pendiente commit local y
+  documentación final** (push solo con pedido explícito del usuario).
+  - **Las tres rutinas ahora se compilan siempre.** Antes `r1/r2/r3`,
+    `crt_accumulate` y `crt_reconstruct` estaban dentro de `#ifdef TEST` ⇒ en
+    una build normal el módulo no exportaba nada y `heron_sqrt`,
+    `heron_sqrt_q16`, `aryabhata_sine_gen` quedaban como `static` sin usar ⇒
+    **3 warnings `-Wunused-function`**. API pública actual:
+    `revivir_crt_accumulate`, `revivir_crt_reset` (nuevo),
+    `revivir_crt_reconstruct`, `revivir_heron_sqrt`,
+    `revivir_heron_sqrt_q16`, `revivir_sine_diff2` (antes
+    `aryabhata_sine_gen`).
+  - **Cabecera reescrita para que sea verdad**: los residuos del CRT van en
+    `unsigned long` (un residuo llega a 65520, no cabe en `int16_t` con signo)
+    y la reconstrucción en 64 bits ⇒ **no** es una implementación de 16 bits;
+    lo que cabe en 16 bits es cada *residuo*, y en una máquina de 16 bits real
+    no hay `unsigned long` de 64 bits. La lista de operadores incluye ahora el
+    `%` por módulo y lectura, que Garner necesita (la suma multipalabra con
+    acarreo sería más barata y también exacta: el CRT no demuestra ventaja,
+    la ventaja es histórica).
+  - **UB eliminado en `revivir_heron_sqrt_q16`**: `1u << shift` con
+    `shift = 8 + bits/2` era UB si `S_q16 ≥ 2^32` (shift ≥ 32, `unsigned int`).
+    Ahora el contrato es **entrada Q16.16 de 32 bits** (las mayores se
+    recortan a `0xFFFFFFFF`), `shift ≤ 24` ⇒ desplazamiento válido, y el
+    producto `((u64_t)S_q16 << 16)` no desborda (con `S ≤ 2^32-1` da
+    ≤ 2^48-2^16).
+  - **Atribución del seno corregida**: el bloque 3 se titula ahora
+    "recurrencia de diferencias de segundo orden"; la función pasó de
+    `aryabhata_sine_gen` a `revivir_sine_diff2`. Lo que se ejecuta **no** es la
+    regla histórica literal de Aryabhata (tabla de diferencias de primer orden
+    + corrección acumulativa + corrección periódica): es una reescritura
+    estable en segundas diferencias de la misma idea, porque `2 - 2·cos(h)`
+    suffería cancelación catastrófica. La nota de atribución ya lo admitía,
+    pero el título y el nombre no.
+  - **Verificación** (gcc 12, `-Wall -Wextra`): compila **sin warnings** en las
+    4 combinaciones (C89 pedantic / C11, con y sin `-DTEST`). Tests: CRT
+    **EXACTO** (32 355 575 520) + reset a cero, Heron doble error relativo
+    máx. **1.57e-16** (objetivo < 2.2e-16), seno **9.66e-15** (objetivo 7e-14),
+    Q16.16 peor error **1.00 ulp** en todo el rango de 32 bits (objetivo ≤ 2).
+    Casos límite nuevos en el test: 0, 1, 2, 3, 65535, 65536, 65537,
+    2³⁰, 2³¹, 2³²-2, 2³²-1.
+  - **El módulo sirve como biblioteca, comprobado**: un consumidor externo
+    (`/tmp/opencode/revivir_api_check.c`) enlaza `revivir.c` **sin `-DTEST`**
+    y usa las tres rutinas (CRT EXACTO, √2 correcto, Q16.16(65536)=65536,
+    seno correcto).
+  - `revivir_c89.c` es una **variante antigua e independiente** (con `pcg64`)
+    que **no** compila limpio con `-std=c89 -pedantic` (fuerza `long long` y
+    declaraciones mezcladas con código). **Fuera del alcance** de las
+    revisiones; queda como trabajo pendiente declarado.
+
+- Goal anterior: **ciclo 22** — ítem 1 del revisor: implementar el msws64 **real** de
   Widynski (2017) en un módulo propio `codigos-potenciados/msws_widynski/`,
   verificado bit a bit contra oráculos externos (con la cobertura real por
   variante declarada sin exagerarla), y corregir las rutas/afirmaciones
   obsoletas que quedaron tras renombrar `msws64/` → `mult_xorshift64/`.
-- Stage: **ciclo 22 en curso; referencias del repo ya corregidas y pusheadas
-  (`eb894b5`, `ece1878`); en curso el endurecimiento de la verificación de
-  `msws_widynski`** (test de 32/32 con oráculos congelados multi-semilla,
-  detector estadístico con p-valor exacto y controles negativos; pendiente
-  ítems 3-9 del ciclo 22, commit local, **push solo con pedido explícito**).
+- Stage: **ciclo 22 cerrado y pusheado (`3215647`)**; referencias del repo ya
+  corregidas y pusheadas (`eb894b5`, `ece1878`); verificación de
+  `msws_widynski` endurecida (test de 32/32 con oráculos congelados
+  multi-semilla, detector estadístico con p-valor exacto y controles
+  negativos; ítems 3-9 cerrados).
   - **Módulo nuevo**: `codigos-potenciados/msws_widynski/msws_widynski.h`
     (header-only, `static inline`), `msws_widynski_test.c` (32/32), `README.md`.
     Variantes: `msws32` (32 bits), `msws64` (dos carriles, 64 bits) y

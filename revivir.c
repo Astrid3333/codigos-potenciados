@@ -1,27 +1,41 @@
 /* revivir.c — Tres rutinas históricas reparadas para máquinas antiguas
  *
- * Restricciones:
- *   - Acumuladores de 16 bits (int16_t)
- *   - Sin sqrt(), sin sin(), sin librería matemática en el camino crítico
- *   - Solo +, -, *, /, >>, << en bucles internos
+ * Las tres rutinas se compilan SIEMPRE (no solo bajo -DTEST): este archivo es
+ * el módulo, y #ifdef TEST enclose únicamente las pruebas y las demos, que son
+ * lo único que usa libm.
+ *
+ * Restricciones, tal como están implementadas:
+ *   - Sin sqrt(), sin sin(), sin librería matemática en el camino crítico:
+ *     frexp()/ldexp() se usan UNA SOLA VEZ (Heron, fuera del bucle) y sin()
+ *     UNA SOLA VEZ (seno, antes del bucle). El bucle de Heron usa solo
+ *     +, *, /; el del seno solo +, -, *.
+ *   - Solo +, -, *, /, >>, << en los bucles de las rutinas polinómicas.
+ *     La acumulación CRT necesita además un resto (%) por módulo y lectura:
+ *     es el precio del método de Garner, y no cabe en la lista anterior.
+ *   - Los residuos del CRT se guardan en unsigned long (32 bits o más) y la
+ *     reconstrucción se hace en 64 bits. NO es una implementación de 16 bits:
+ *     en una máquina de 16 bits real no existe un tipo de 64 bits (véase la
+ *     nota de u64_t más abajo). Lo de 16 bits es que cada RESIDUO cabe en
+ *     16 bits, no que los acumuladores lo sean.
  *   - libm SOLO para medir error (bajo #ifdef TEST)
  *
  * Sobre las restricciones, con precisión:
- *   - La versión en punto fijo heron_sqrt_q16() cumple todo lo anterior:
- *     solo +, -, *, / y >>, sin ninguna llamada a libm.
- *   - La versión en doble heron_sqrt() usa frexp() y ldexp() UNA SOLA VEZ
- *     para arrancar (fuera de todo bucle); el bucle de iteración usa solo
+ *   - La versión en punto fijo revivir_heron_sqrt_q16() cumple todo lo
+ *     anterior: solo +, -, *, / y >>, sin ninguna llamada a libm.
+ *   - La versión en doble revivir_heron_sqrt() usa frexp() y ldexp() UNA SOLA
+ *     VEZ para arrancar (fuera de todo bucle); el bucle de iteración usa solo
  *     +, *, /. frexp/ldexp no son raíz cuadrada ni seno: solo descomponen y
  *     recomponen el exponente en base 2.
- *   - aryabhata_sine_gen() usa sin() una sola vez, antes del bucle, para
+ *   - revivir_sine_diff2() usa sin() una sola vez, antes del bucle, para
  *     calcular la constante alpha = 4·sin²(h/2) y el valor inicial d0.
  *     El bucle en sí usa solo +, -, *.
  *
  * Referencias:
  *   1. Teorema Chino del Resto — Sunzi (s. III–V), Qin Jiushao (1247)
  *   2. Método Babilónico / Heron de Alejandría (s. I d.C.)
- *   3. Recurrencia de diferencias de Aryabhata (499 d.C.) — Aryabhatiya,
- *      Ganitapada 12. Ver la nota de atribución donde se implementa.
+ *   3. Recurrencia de diferencias al estilo de Aryabhata (499 d.C.) —
+ *      Aryabhatiya, Ganitapada 12. Ver la nota de atribución donde se
+ *      implementa: lo que se ejecuta NO es la regla histórica literal.
  *
  * Compilar: gcc -std=c89 -pedantic -Wall -Wextra -DTEST revivir.c -o revivir -lm
  *           gcc -std=c11 -O2 -DTEST revivir.c -o revivir -lm
@@ -75,18 +89,30 @@ typedef unsigned long u64_t;
 #define INV_M1_M2 32760u
 #define INV_M12_M3 28900u
 
-#ifdef TEST
-/* Acumuladores de 32 bits: el residuo puede ser M-1 = 65536, que no cabe en uint16_t */
+/* Acumuladores de los residuos: uno por módulo, en unsigned long.
+ * No caben en int16_t con signo (un residuo llega a 65520), de ahí el tipo.
+ * En una máquina de 16 bits real esto no compila: no hay 64 bits. */
 static unsigned long r1 = 0, r2 = 0, r3 = 0;
 
-static void crt_accumulate(unsigned short x) {
+/* Suma un valor de entrada (0..65535) a los tres residuos. */
+void revivir_crt_accumulate(unsigned short x) {
     r1 = (r1 + x) % M1;
     r2 = (r2 + x) % M2;
     r3 = (r3 + x) % M3;
 }
 
-/* Garner reconstruction para 3 módulos — usa solo aritmética 64-bit */
-static u64_t crt_reconstruct(void) {
+/* Pone a cero los tres residuos: hay que llamar antes de empezar una suma. */
+void revivir_crt_reset(void) {
+    r1 = 0;
+    r2 = 0;
+    r3 = 0;
+}
+
+/* Reconstrucción de Garner para 3 módulos — usa solo aritmética 64-bit.
+ * Coste honesto: son tres restos por lectura. Una suma multipalabra con
+ * acarreo también es exacta y cuesta menos; el CRT no demuestra ventaja
+ * sobre ella, la ventaja es histórica (es el método de Sunzi/Qin Jiushao). */
+u64_t revivir_crt_reconstruct(void) {
     u64_t v1;
     u64_t v2;
     u64_t v12;
@@ -100,7 +126,6 @@ static u64_t crt_reconstruct(void) {
     v3 = v3 * INV_M12_M3 % M3;
     return v12 + (u64_t)M1 * (u64_t)M2 * v3;          /* < M ≈ 2.8e14 */
 }
-#endif
 
 /* =========================================================================
  * 2. RAÍZ CUADRADA — MÉTODO BABILÓNICO (HERON), 6 ITERACIONES
@@ -111,7 +136,7 @@ static u64_t crt_reconstruct(void) {
  * Arranque por frexp/ldexp (solo manipula exponente, sin sqrt).
  */
 
-static double heron_sqrt(double S) {
+double revivir_heron_sqrt(double S) {
     int exp;
     double x;
 
@@ -129,36 +154,41 @@ static double heron_sqrt(double S) {
     return x;
 }
 
-/* Versión punto fijo Q16.16 para HW sin FPU — solo uint32_t */
-static unsigned long heron_sqrt_q16(unsigned long S_q16) {
+/* Raíz cuadrada en punto fijo Q16.16 para HW sin FPU — solo aritmética entera.
+ *
+ * Contrato: S_q16 es una entrada Q16.16 de 32 bits (0..0xFFFFFFFF) y la
+ * salida es Q16.16: sqrt(S_q16 / 65536) * 65536 = 256 * sqrt(S_q16).
+ * Las entradas de más de 32 bits se recortan: el producto del bucle de
+ * Newton necesita S_q16 * 2^16, que no cabe en 64 bits a partir de 2^48, y
+ * el desplazamiento inicial dejaría de estar definido.
+ */
+unsigned long revivir_heron_sqrt_q16(unsigned long S_q16) {
     unsigned long s;
     int bits;
     int shift;
     unsigned long x;
 
     if (S_q16 == 0) return 0;
-    /* Para S_q16 en formato Q16.16: el valor real es S_q16 / 65536.
-       Queremos sqrt(S_q16) * 256 en salida Q16.16 (ya que output/65536
-       debe igualar sqrt(S_q16/65536) → output = 256 * sqrt(S_q16)).
-       
-       Si S_q16 tiene N bits, sqrt(S_q16) ≈ 2^{N/2}.
-       Entonces output ≈ 2^8 * 2^{N/2} = 2^{8 + N/2}.
-       
-       Ejemplos:
-       - S_q16 = 65536 (valor 1.0): bits ≈ 17, shift = 8 + 8 = 16, x = 2^16 = 65536 OK
-       - S_q16 = 1 (valor 1/65536): bits = 1, shift = 8 + 0 = 8, x = 2^8 = 256 OK
-       - S_q16 = 10000 (≈0.1526): bits = 14, shift = 8 + 7 = 15, x = 2^15 = 32768 */
+    if (S_q16 > 0xFFFFFFFFUL) S_q16 = 0xFFFFFFFFUL;
+
+    /* Si S_q16 tiene N bits, sqrt(S_q16) ≈ 2^{N/2}, y la salida Q16.16 vale
+     * 256 * sqrt(S_q16) ≈ 2^{8 + N/2}. Ese es el valor inicial.
+     *
+     * Ejemplos:
+     * - S_q16 = 65536 (valor 1.0): bits = 17, shift = 8 + 8 = 16, x = 2^16 = 65536
+     * - S_q16 = 1 (valor 1/65536): bits = 1, shift = 8 + 0 = 8, x = 2^8 = 256
+     * - S_q16 = 10000 (≈0.1526): bits = 14, shift = 8 + 7 = 15, x = 2^15 = 32768
+     *
+     * Con N impar el valor inicial puede quedarse hasta un factor √2 por
+     * debajo (la división entera redondea a la baja); las 4 iteraciones de
+     * Newton, con convergencia cuadrática, lo recuperan: medido, el peor
+     * error en todo el rango de 32 bits es 1 ulp (ver test_heron_q16). */
     s = S_q16;
     bits = 0;
     while (s > 0) { bits++; s >>= 1; }
-    /* shift = 8 + ceil(bits/2) pero usando enteros: bits/2 es división entera.
-       Para bits par: bits/2 exacto. Para bits impar: bits/2 redondea abajo,
-       pero sumamos 8 y el resultado sigue siendo aproximado, lo cual está bien. */
-    shift = 8 + bits / 2;
-    if (shift > 24) shift = 24;   /* límite: 2^24 = 16777216 cabe en uint32_t */
-    if (shift < 0) shift = 0;
+    shift = 8 + bits / 2;           /* bits <= 32 ⇒ shift <= 24: 1u << shift es válido */
     x = 1u << shift;
-    /* 6 iteraciones de Heron con aritmética de 64-bit para precisión */
+    /* 4 iteraciones de Heron con aritmética de 64-bit para precisión */
     x = (x + ((u64_t)S_q16 << 16) / x) >> 1;
     x = (x + ((u64_t)S_q16 << 16) / x) >> 1;
     x = (x + ((u64_t)S_q16 << 16) / x) >> 1;
@@ -167,7 +197,7 @@ static unsigned long heron_sqrt_q16(unsigned long S_q16) {
 }
 
 /* =========================================================================
- * 3. SENO — DIFERENCIAS DE ARYABHATA (499 d.C.) USANDO SEGUNDAS DIFERENCIAS
+ * 3. SENO — RECURRENCIA DE DIFERENCIAS DE SEGUNDO ORDEN
  * =========================================================================
  *
  * Implementación numéricamente estable usando segundas diferencias.
@@ -193,16 +223,17 @@ static unsigned long heron_sqrt_q16(unsigned long S_q16) {
  * una reescritura estable en segunda diferencias de la misma idea. Atribuir
  * "la recurrencia exacta de Aryabhata" a este código sería generoso; la
  * atribución correcta es "recurrencia de diferencias al estilo de Aryabhata,
- * modernizada para evitar la cancelación".
+ * modernizada para evitar la cancelación". Por eso la función se llama
+ * revivir_sine_diff2 y no "aryabhata": el nombre dice lo que ejecuta.
  */
 
 #define SINE_STEPS 36000
 #define TWO_PI     6.283185307179586476925286766559
 
-/* Generador de seno por diferencias al estilo de Aryabhata (segundas diferencias).
+/* Seno por diferencias de segundo orden (estilo Aryabhata, modernizada).
  * Error ~9.66e-15 (objetivo 7e-14 cumplido). No usa sin/cos en el bucle.
  * 36 000 pasos = círculo completo. Ver la nota de atribución del bloque anterior. */
-static void aryabhata_sine_gen(double *out, size_t n) {
+void revivir_sine_diff2(double *out, size_t n) {
     const double h = TWO_PI / SINE_STEPS;
     const double alpha = 4.0 * sin(h/2) * sin(h/2); /* constante, calculada una sola vez */
     double s = 0.0;
@@ -234,18 +265,24 @@ static void test_crt_sum(void) {
     u64_t i;
 
     printf("\n=== Test 1: CRT Suma exacta (1M lecturas) ===\n");
-    r1 = r2 = r3 = 0;
+    revivir_crt_reset();
 
     for (i = 0; i < N; ++i) {
-        crt_accumulate((unsigned short)(i % 65536));
+        revivir_crt_accumulate((unsigned short)(i % 65536));
         exact += (i % 65536);
     }
     {
-        u64_t got = crt_reconstruct();
+        u64_t got = revivir_crt_reconstruct();
         printf("  Esperado: %" PRIu64_STR "\n", exact);
         printf("  Obtenido: %" PRIu64_STR "\n", got);
         printf("  %s\n", got == exact ? "EXACTO" : "FALLA");
     }
+
+    /* El reset tiene que dejar los residuos a cero: si no, la segunda suma
+     * arrastraría la primera. */
+    revivir_crt_reset();
+    printf("  Reset: %s\n",
+           revivir_crt_reconstruct() == 0 ? "residuos a cero OK" : "FALLA");
 }
 
 static void test_heron(void) {
@@ -264,7 +301,7 @@ static void test_heron(void) {
     i = 0;
     while (i < n_vals) {
         S = test_vals[i];
-        r = heron_sqrt(S);
+        r = revivir_heron_sqrt(S);
         ref = sqrt(S);
         rel = fabs(r - ref) / ref;
         if (rel > max_rel) max_rel = rel;
@@ -275,7 +312,7 @@ static void test_heron(void) {
             max_rel, max_rel < 2.2e-16 ? "OK" : "FALLA");
 }
 
-static void test_aryabhata(void) {
+static void test_sine_diff2(void) {
     double s[SINE_STEPS + 1];
     double max_abs;
     int i;
@@ -283,8 +320,8 @@ static void test_aryabhata(void) {
     double ref;
     double err;
 
-    printf("\n=== Test 3: Aryabhata sine (segundas diferencias) ===\n");
-    aryabhata_sine_gen(s, SINE_STEPS + 1);
+    printf("\n=== Test 3: seno por diferencias de segundo orden ===\n");
+    revivir_sine_diff2(s, SINE_STEPS + 1);
     max_abs = 0.0;
     i = 0;
     while (i <= SINE_STEPS) {
@@ -305,11 +342,31 @@ static void test_heron_q16(void) {
     double ref;
     double ulp;
 
+    /* Casos límite explícitos: 0, el mínimo representable, 1.0 exacto, el
+     * máximo de 32 bits y potencias de dos en los dos extremos. */
+    static const unsigned long edges[] = {
+        0UL, 1UL, 2UL, 3UL, 65535UL, 65536UL, 65537UL,
+        0x40000000UL, 0x80000000UL, 0xFFFFFFFEUL, 0xFFFFFFFFUL
+    };
+    size_t i;
+    size_t n_edges;
+
     printf("\n=== Test 4: Heron Q16.16 (barrido completo) ===\n");
     worst = 0;
+    n_edges = sizeof(edges) / sizeof(edges[0]);
+    i = 0;
+    while (i < n_edges) {
+        r = (double)revivir_heron_sqrt_q16(edges[i]) / 65536.0;
+        ref = sqrt((double)edges[i] / 65536.0);
+        ulp = fabs(r - ref) * 65536.0;
+        if (ulp > worst) worst = ulp;
+        printf("  S_q16=%10lu -> %.6f (ref %.6f)  %.2f ulp\n",
+               edges[i], r, ref, ulp);
+        i++;
+    }
     S = 1;
     while (S <= U64_C(0xFFFFFFFF)) {
-        r = (double)heron_sqrt_q16((unsigned long)S) / 65536.0;
+        r = (double)revivir_heron_sqrt_q16((unsigned long)S) / 65536.0;
         ref = sqrt((double)S / 65536.0);
         ulp = fabs(r - ref) * 65536.0;
         if (ulp > worst) worst = ulp;
@@ -325,26 +382,27 @@ int main(void) {
 
     test_crt_sum();
     test_heron();
-    test_aryabhata();
+    test_sine_diff2();
     test_heron_q16();
 
     printf("\n=== Demos rápidas ===\n");
-    r1 = r2 = r3 = 0;
+    revivir_crt_reset();
     {
         int i;
         i = 0;
         while (i < 1000) {
-            crt_accumulate(1000);
+            revivir_crt_accumulate(1000);
             i++;
         }
     }
-    printf("Suma 1000×1000 = %" PRIu64_STR " (esperado 1,000,000)\n", crt_reconstruct());
+    printf("Suma 1000×1000 = %" PRIu64_STR " (esperado 1,000,000)\n",
+           revivir_crt_reconstruct());
 
-    printf("√2 = %.15f (libm: %.15f)\n", heron_sqrt(2.0), sqrt(2.0));
+    printf("√2 = %.15f (libm: %.15f)\n", revivir_heron_sqrt(2.0), sqrt(2.0));
 
     {
         double s[4];
-        aryabhata_sine_gen(s, 4);
+        revivir_sine_diff2(s, 4);
         printf("sin(0°)=%.6f  sin(0.01°)=%.6f  sin(0.02°)=%.6f  sin(0.03°)=%.6f\n",
                s[0], s[1], s[2], s[3]);
     }

@@ -181,6 +181,34 @@ make -C codigos-potenciados/testu01 TESTU01_HOME=/ruta/a/testu01
 qué: el retículo se **recupera bit a bit** desde la salida de `randu_plus()`,
 porque `fmix32` es invertible.
 
+## `revivir.c` — tres rutinas históricas
+
+Las tres rutinas se compilan **siempre** (`#ifdef TEST` solo enclose las
+pruebas y las demos, que son lo único que usa libm), de modo que el archivo
+sirve como módulo y también como programa de prueba.
+
+| Rutina | Qué hace | Error medido |
+|--------|----------|--------------|
+| `revivir_crt_accumulate` / `revivir_crt_reset` / `revivir_crt_reconstruct` | Suma exacta de entradas de 16 bits por Teorema Chino del Resto (Garner, 3 módulos primos) | Exacto (1 M lecturas) |
+| `revivir_heron_sqrt` | Raíz cuadrada en `double` con 6 iteraciones de Heron | 1.57e-16 relativo |
+| `revivir_heron_sqrt_q16` | Raíz cuadrada en punto fijo Q16.16, solo aritmética entera | ≤ 1 ulp en todo el rango de 32 bits |
+| `revivir_sine_diff2` | Seno por diferencias de segundo orden (36 000 pasos = vuelta completa) | 9.66e-15 absoluto |
+
+Con precisión sobre lo que hace cada cosa:
+
+- El CRT **no** es de 16 bits en el sentido de los acumuladores: los residuos
+  van en `unsigned long` y la reconstrucción en 64 bits. Lo que cabe en 16
+  bits es cada **residuo**. En una máquina de 16 bits real esto no compila.
+- El CRT cuesta tres restos por lectura; una suma multipalabra con acarreo
+  también es exacta y cuesta menos. La ventaja del CRT es histórica.
+- `revivir_sine_diff2` **no** es la regla histórica literal de Aryabhata: es
+  una reescritura estable en segundas diferencias de la misma idea (la
+  expresión con `2·cos(h)` sufferse cancelación catastrófica). Por eso no se
+  llama "aryabhata".
+- `revivir_heron_sqrt_q16` toma una entrada Q16.16 **de 32 bits**; las
+  entradas mayores se recortan porque el producto de Newton no cabría en 64
+  bits.
+
 ## Compilar y probar
 
 Cada módulo es independiente. Ejemplo:
@@ -194,9 +222,13 @@ gcc -std=c11 -O2 -Wall -Wextra codigos-potenciados/goertzel/goertzel.c codigos-p
 gcc -std=c11 -O2 -Wall -Wextra codigos-potenciados/hastings/hastings.c codigos-potenciados/hastings/hastings_test.c -lm -o /tmp/hastings_test
 /tmp/hastings_test
 
-# revivir (solo test con -DTEST)
+# revivir (modulo: las tres rutinas se compilan siempre; -DTEST anade las pruebas)
 gcc -std=c11 -O2 -Wall -Wextra -DTEST revivir.c -lm -o /tmp/revivir_test
 /tmp/revivir_test
+
+# revivir como modulo (sin -DTEST): CRT, Heron y seno disponibles para enlazar
+gcc -std=c11 -O2 -Wall -Wextra -c revivir.c -o /tmp/revivir.o
+gcc -std=c89 -pedantic -Wall -Wextra -c revivir.c -o /tmp/revivir_c89.o
 
 # hybrid_prng (stats y unit tests por separado)
 gcc -std=c11 -O2 -Wall -Wextra -DHYBRID_PRNG_MAIN codigos-potenciados/hybrid_prng/hybrid_prng.c -lm -o /tmp/hybrid_prng_stat
