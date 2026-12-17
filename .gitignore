@@ -1,11 +1,38 @@
-# Binarios compilados
+.DS_Store
+*.swp
+*.swo
+*~
+colapso-2084/build/
+*.log
+revivir
+randu_plus
+randu_plus_bin
+randu_plus_bin.c
+randu_output.bin
+/codigos-potenciados/testu01/run_randu_plus
+/codigos-potenciados/testu01/run_prng_modules
+/codigos-potenciados/testu01/lattice_recovery
+*_test
+goertzel_bench
+sine_fixed
+*.o
+/compile_commands.json
+__pycache__/
+*.pyc
+pki/
+codigos-potenciados/*.key
+codigos-potenciados/*.crt
+codigos-potenciados/tls-config.env
+
+# clon anidado analizado en el ciclo 5 (repo propio, no parte de githu)
+/mcp-ecosystem-chiloe/
+/codigos-potenciados/testu01/.testu01_cache.json
+/codigos-potenciados/testu01/.bigcrush*.log
+
+# Binarios de randu
 randu64_test
 randu_suite
 randu128_advance
 randu_bin
 randu_control
 barrido32
-barrido_vacias
-barrido_control
-*.o
-*.a
