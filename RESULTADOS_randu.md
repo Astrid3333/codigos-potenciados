@@ -15,7 +15,7 @@ Estado: **experimental**. No apto para criptografía.
 
 | Generador | Hasta | Avisos |
 |---|---|---|
-| randu64_streams | 32 GB | 1 aviso aislado a 8 GB (BCFN, p ≈ 5·10⁻⁴), desaparece en 16 y 32 GB |
+| randu64_streams | 128 GB | 1 aviso aislado a 8 GB (BCFN, p ≈ 5·10⁻⁴), desaparece en 16 y 32 GB |
 | randu128_plus | 128 GB | 2 avisos aislados (BCFN a 512 MB; DC6 a 16–32 GB), desaparecen en tamaños siguientes |
 | RANDU original (control) | 256 MB | FAIL con p-valores de hasta 10⁻⁹⁹⁷⁸ |
 
