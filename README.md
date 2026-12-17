@@ -283,6 +283,7 @@ Todos los módulos compilan con `0 warnings` bajo `-Wall -Wextra`. No hay binari
 - `knowledge/` almacena solo hechos actuales; actualizar cuando cambien.
 - `notes/` almacena logs diarios; añadir durante el día, no editar entradas pasadas.
 - Cambios de principio van directo en `AGENTS.md`.
+
 ## Rama randu64-experimental
 
 Generadores de números pseudoaleatorios de 64 y 128 bits, con pruebas. **Experimental; no apto para criptografía.**
